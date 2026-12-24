@@ -1,0 +1,28 @@
+{
+  "name": "discord-translator",
+  "version": "0.1.0",
+  "private": true,
+  "description": "A Discord bot that translates between English and Japanese with Gemini, hosted on Arkor.",
+  "type": "module",
+  "scripts": {
+    "check": "tsc --noEmit && tsc --noEmit -p test && oxlint --deny-warnings && oxfmt --check",
+    "format": "oxfmt",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "5.20261217.1",
+    "@types/node": "^26.6.6",
+    "cf": "1.1.0",
+    "discord-api-types": "0.38.64",
+    "miniflare": "5.20261217.1",
+    "oxfmt": "0.75.0",
+    "oxlint": "1.90.0",
+    "typescript": "7.1.2",
+    "vitest": "5.1.2",
+    "wrangler": "4.173.1"
+  },
+  "engines": {
+    "node": ">=24.10"
+  },
+  "packageManager": "pnpm@12.15.0"
+}
