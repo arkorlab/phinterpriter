@@ -39,6 +39,10 @@ const MISCONFIGURED_WAIT_MS = 10 * 60_000;
 const IDENTIFY_EVERY_MS = 90_000;
 const LONGEST_WAIT_MS = 5 * 60_000;
 const HANDSHAKE_MS = 30_000;
+/** A session that cannot be resumed in this many tries is given up for a new one. */
+const RESUME_ATTEMPTS = 3;
+/** A connection lost sooner than this did not work. */
+const SETTLED_MS = 10_000;
 
 /** What the connection needs to go on where it was after a restart. */
 export interface GatewayState {
@@ -127,6 +131,7 @@ export class Gateway {
       if (alive) return;
       this.#drop(current, 'the connection went silent');
     }
+    if ((this.#options.store.read().failures ?? 0) >= RESUME_ATTEMPTS) this.#forgetSession();
     const state = this.#options.store.read();
     const earliest =
       state.session === undefined && state.identifiedAt !== undefined
@@ -312,11 +317,11 @@ export class Gateway {
       return;
     }
     if (SESSION_LOST.has(code)) this.#forgetSession();
-    if (connection.ready) {
+    if (connection.ready && this.#now() - connection.openedAt >= SETTLED_MS) {
       this.#options.log('info', 'the connection closed', { code });
       this.#reconnect();
     } else {
-      this.#failed('the connection closed before it was ready', { code });
+      this.#failed('the connection closed early', { code });
     }
   }
 

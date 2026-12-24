@@ -133,6 +133,7 @@ describe('Gateway', () => {
     const { world, create, last } = setup();
     await create().ensure();
     last().ready();
+    await vi.advanceTimersByTimeAsync(10_000);
     interrupt(last());
     await vi.advanceTimersByTimeAsync(0);
     last().hello();
@@ -220,6 +221,41 @@ describe('Gateway', () => {
     }
 
     expect(waits).toStrictEqual([2, 4, 8, 16, 32, 64, 128, 256, 300, 300]);
+  });
+
+  it('does not reconnect at once when a connection is lost as soon as it is made', async () => {
+    const { world, create, last } = setup();
+    const gateway = create();
+    await gateway.ensure();
+    last().ready();
+    last().handlers.close(1006);
+    await gateway.ensure();
+
+    expect(world.sockets).toHaveLength(1);
+
+    await vi.advanceTimersByTimeAsync(2000);
+    await gateway.ensure();
+
+    expect(world.sockets).toHaveLength(2);
+  });
+
+  it('gives up a session it cannot resume', async () => {
+    const { world, create, last } = setup({ session: SESSION, sequence: 5 });
+    const gateway = create();
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      await gateway.ensure();
+
+      expect(last().url).toContain('resume.example');
+
+      last().hello();
+      last().receive({ op: 9, d: true });
+      vi.setSystemTime(world.state.connectAt ?? 0);
+    }
+    await gateway.ensure();
+    last().hello();
+
+    expect(last().url).toContain('gateway.discord.gg');
+    expect(last().sent[0]?.op).toBe(2);
   });
 
   it('leaves Discord alone for a while when a setting is wrong', async () => {

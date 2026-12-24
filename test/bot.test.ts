@@ -210,12 +210,17 @@ describe('the built bot', () => {
 
   it('resumes after a lost connection and goes on translating', async () => {
     await world('drop');
-    await vi.waitFor(async () => {
-      expect((await world()).received.at(-1)).toMatchObject({
-        op: 6,
-        d: { session_id: 'session' },
-      });
-    });
+    await vi.waitFor(
+      async () => {
+        // Lost within seconds of being made, the connection comes back with a later check.
+        await wake();
+        expect((await world()).received.at(-1)).toMatchObject({
+          op: 6,
+          d: { session_id: 'session' },
+        });
+      },
+      { timeout: 6000, interval: 250 },
+    );
     sequence += 1;
     const before = await made200();
     await emit('MESSAGE_CREATE', message(newId(), 'back again'));
