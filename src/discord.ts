@@ -5,7 +5,11 @@ import type {
 
 const API = 'https://discord.com/api/v10';
 const USER_AGENT = 'DiscordBot (https://github.com/arkorlab/discord-translator, 0.1.0)';
-const ATTEMPTS = 6;
+/**
+ * About six minutes of trying. Until then the message is not dealt with, so that a restart in the
+ * meantime repeats it too.
+ */
+const ATTEMPTS = 12;
 const LONGEST_WAIT_MS = 60_000;
 /** SUPPRESS_EMBEDS: the original shows its link previews. SUPPRESS_NOTIFICATIONS: it notified. */
 const QUIET = (1 << 2) | (1 << 12);
@@ -82,7 +86,7 @@ export class Discord {
         if (attempt >= ATTEMPTS) throw error;
       });
       if (response === undefined) {
-        await this.#sleep(backOff);
+        await this.#sleep(Math.min(backOff, LONGEST_WAIT_MS));
         continue;
       }
       if (response.ok) return response;

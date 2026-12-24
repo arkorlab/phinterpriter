@@ -41,6 +41,11 @@ export function hasWords(masked: string): boolean {
   return TRANSLATABLE.test(masked.replaceAll(PLACEHOLDER, ' '));
 }
 
+/** Whether a message has anything for the translator. */
+export function needsTranslation(content: string): boolean {
+  return hasWords(mask(content).text);
+}
+
 const FENCE = '```';
 
 /** Where to end a piece of at most `limit`: after a line, a sentence or a word, if one ends late enough. */
@@ -54,11 +59,16 @@ function cut(text: string, limit: number): number {
   return /[\uD800-\uDBFF]/u.test(text.charAt(limit - 1)) ? limit - 1 : limit;
 }
 
-/** The same place, or the start of the link, mention or snippet it would cut in two. */
+/**
+ * The same place, or the start of the link, mention or snippet it would cut in two. Not one so close
+ * to the start that nothing but a code block opened again would come before it: splitting would
+ * never end.
+ */
 function outsideParts(text: string, end: number): number {
   for (const { 0: part, index } of text.matchAll(UNTRANSLATABLE)) {
     if (index >= end) break;
-    if (index > 0 && index + part.length > end && !part.startsWith(FENCE)) return index;
+    if (index > FENCE.length + 1 && index + part.length > end && !part.startsWith(FENCE))
+      return index;
   }
   return end;
 }
