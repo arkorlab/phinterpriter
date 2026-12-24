@@ -305,15 +305,40 @@ describe('Gateway', () => {
     expect(world.sockets).toHaveLength(2);
   });
 
-  it('replaces a connection that never got ready', async () => {
-    const { world, create } = setup();
+  it('gives up a session whose resuming is never answered', async () => {
+    const { world, create, last } = setup({ session: SESSION, sequence: 5 });
     const gateway = create();
-    await gateway.ensure();
-    await vi.advanceTimersByTimeAsync(30_000);
-    await gateway.ensure();
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      await gateway.ensure();
+      last().hello();
+      await vi.advanceTimersByTimeAsync(30_000);
+      await gateway.ensure();
 
-    expect(world.sockets).toHaveLength(2);
-    expect(world.sockets[0]?.closed).toBe(4000);
+      expect(last().sent[0]?.op).toBe(6);
+      expect(last().closed).toBe(4000);
+
+      vi.setSystemTime(world.state.connectAt ?? 0);
+    }
+    await gateway.ensure();
+    last().hello();
+
+    expect(last().sent[0]?.op).toBe(2);
+  });
+
+  it('keeps the session while Discord cannot be reached, and tries the first URL too', async () => {
+    const { world, create, last } = setup({ session: SESSION, sequence: 5 });
+    world.unreachable = true;
+    const gateway = create();
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      await gateway.ensure();
+      vi.setSystemTime(world.state.connectAt ?? 0);
+    }
+    world.unreachable = false;
+    await gateway.ensure();
+    last().hello();
+
+    expect(last().url).toContain('gateway.discord.gg');
+    expect(last().sent[0]).toMatchObject({ op: 6, d: { session_id: 'session', seq: 5 } });
   });
 });
 

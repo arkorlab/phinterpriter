@@ -208,6 +208,30 @@ describe('the built bot', () => {
     expect(all[5]).toMatchObject({ method: 'DELETE', path: `/channels/200/messages/${long}` });
   });
 
+  it('ignores an older edit that a resumed session repeats', async () => {
+    const before = await made200();
+    const id = newId();
+    const older = message(id, 'older', { edited_timestamp: '2027-01-10T03:00:00Z' });
+    await emit('MESSAGE_CREATE', message(id, 'first'));
+    await emit('MESSAGE_UPDATE', older);
+    await emit(
+      'MESSAGE_UPDATE',
+      message(id, 'newer', { edited_timestamp: '2027-01-10T03:01:00Z' }),
+    );
+    await callsAfter(before, 3);
+    await emit('MESSAGE_CREATE', message(id, 'first'));
+    await emit('MESSAGE_UPDATE', older);
+    await emit('MESSAGE_CREATE', message(newId(), 'next'));
+    const calls = await callsAfter(before, 4);
+
+    expect(calls.map(({ body }) => body?.['content'])).toStrictEqual([
+      '(en) first',
+      '(en) older',
+      '(en) newer',
+      '(en) next',
+    ]);
+  });
+
   it('finishes a long translation that was cut short, when the message is repeated', async () => {
     const before = await made200();
     const id = newId();

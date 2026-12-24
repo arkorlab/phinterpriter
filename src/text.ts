@@ -3,10 +3,11 @@ export const MAX_MESSAGE_LENGTH = 2000;
 
 /**
  * What a translation must carry over untouched: code, mentions, custom emoji, timestamps and URLs.
- * A URL ends at the first character outside ASCII, since Japanese often follows one without a space.
+ * A URL ends at the first character outside ASCII, since Japanese often follows one without a space,
+ * at a parenthesis it did not open, and before punctuation that ends the sentence.
  */
 const UNTRANSLATABLE =
-  /```[\s\S]*?```|`[^`\n]+`|<(?:@[!&]?|#|a?:\w+:|\/[^:>]+:)\d+>|<t:-?\d+(?::[a-zA-Z])?>|<id:\w+>|https?:\/\/[!-(*-;=?-~]+/gu;
+  /```[\s\S]*?```|`[^`\n]+`|<(?:@[!&]?|#|a?:\w+:|\/[^:>]+:)\d+>|<t:-?\d+(?::[a-zA-Z])?>|<id:\w+>|https?:\/\/(?:[!-'*-;=?-~]|\([!-'*-;=?-~]*\))+(?<![!"',.:;?])/gu;
 const PLACEHOLDER = /⟦(\d+)⟧/gu;
 const TRANSLATABLE = /[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Han}]|\p{Script=Latin}{2,}/u;
 
@@ -53,12 +54,21 @@ function cut(text: string, limit: number): number {
   return /[\uD800-\uDBFF]/u.test(text.charAt(limit - 1)) ? limit - 1 : limit;
 }
 
+/** The same place, or the start of the link, mention or snippet it would cut in two. */
+function outsideParts(text: string, end: number): number {
+  for (const { 0: part, index } of text.matchAll(UNTRANSLATABLE)) {
+    if (index >= end) break;
+    if (index > 0 && index + part.length > end && !part.startsWith(FENCE)) return index;
+  }
+  return end;
+}
+
 /** The text in messages Discord accepts. A code block cut in two is closed and opened again. */
 export function splitMessage(content: string, limit = MAX_MESSAGE_LENGTH): string[] {
   const pieces: string[] = [];
   let rest = content.trim();
   while (rest.length > limit) {
-    const end = cut(rest, limit - FENCE.length - 1);
+    const end = outsideParts(rest, cut(rest, limit - FENCE.length - 1));
     let piece = rest.slice(0, end).trimEnd();
     rest = rest.slice(end);
     if (piece.split(FENCE).length % 2 === 0) {

@@ -23,9 +23,13 @@ export interface SpendingStore {
   write(spending: Spending): void;
 }
 
-export interface Reservation {
+interface Reservation {
   readonly day: string;
   readonly microUsd: number;
+}
+
+export class BudgetExhausted extends Error {
+  override name = 'BudgetExhausted';
 }
 
 export function costOf(usage: Usage): number {
@@ -46,6 +50,9 @@ export class Budget {
   readonly #store: SpendingStore;
   readonly #limit: number;
   readonly #now: () => number;
+  /** Calls under way, which usually cost far less than they hold. */
+  #calls = 0;
+  readonly #waiting: (() => void)[] = [];
 
   constructor(store: SpendingStore, usdPerDay: number, now: () => number = Date.now) {
     this.#store = store;
@@ -59,8 +66,33 @@ export class Budget {
     return spending?.day === day ? spending : { day, microUsd: 0 };
   }
 
+  /**
+   * Makes a call that costs at most so much, once the budget has room for that. The call says what
+   * it cost through `paid`.
+   */
+  async spend<T>(most: Usage, call: (paid: (usage: Usage) => void) => Promise<T>): Promise<T> {
+    let reservation = this.#reserve(most);
+    while (reservation === undefined) {
+      if (this.#calls === 0) {
+        throw new BudgetExhausted('the daily budget is used up (MAX_USD_PER_DAY)');
+      }
+      await new Promise<void>((resolve) => this.#waiting.push(resolve));
+      reservation = this.#reserve(most);
+    }
+    const held = reservation;
+    this.#calls += 1;
+    try {
+      return await call((usage) => {
+        this.#settle(held, usage);
+      });
+    } finally {
+      this.#calls -= 1;
+      for (const wake of this.#waiting.splice(0)) wake();
+    }
+  }
+
   /** Takes the most a call can cost, or nothing when the day's budget has no room for it. */
-  reserve(most: Usage): Reservation | undefined {
+  #reserve(most: Usage): Reservation | undefined {
     const today = this.#today();
     const microUsd = costOf(most);
     if (today.microUsd + microUsd > this.#limit) return undefined;
@@ -69,7 +101,7 @@ export class Budget {
   }
 
   /** Replaces a reservation with what the call cost. */
-  settle(reservation: Reservation, usage: Usage): void {
+  #settle(reservation: Reservation, usage: Usage): void {
     const today = this.#today();
     if (today.day !== reservation.day) return;
     this.#store.write({

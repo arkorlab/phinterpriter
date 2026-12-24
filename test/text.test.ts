@@ -6,6 +6,8 @@ describe('mask', () => {
   it.each([
     ['a URL followed by Japanese', 'https://example.com/a?b=1#cを見て', '⟦0⟧を見て'],
     ['a masked link', '[docs](https://example.com/x)', '[docs](⟦0⟧)'],
+    ['a URL with parentheses', '(https://a.example/b_(c)#d)', '(⟦0⟧)'],
+    ['a URL that ends a sentence', 'see https://a.example/b.c?d=e. ok', 'see ⟦0⟧. ok'],
     ['mentions', 'hey <@123> <@!4> <@&5> in <#6>', 'hey ⟦0⟧ ⟦1⟧ ⟦2⟧ in ⟦3⟧'],
     ['emoji and commands', '<:ok:1> <a:run:2> </deploy now:3>', '⟦0⟧ ⟦1⟧ ⟦2⟧'],
     ['timestamps', 'at <t:1700000000:R>', 'at ⟦0⟧'],
@@ -72,6 +74,15 @@ describe('splitMessage', () => {
 
     expect(pieces.join('')).toBe('🎉'.repeat(120));
     for (const piece of pieces) expect(piece.isWellFormed()).toBe(true);
+  });
+
+  it('moves a link it would cut to the next message', () => {
+    const link = `https://a.example/${'b'.repeat(40)}`;
+
+    expect(splitMessage(`${'あ'.repeat(70)}${link}です`, 100)).toStrictEqual([
+      'あ'.repeat(70),
+      `${link}です`,
+    ]);
   });
 
   it('closes a code block it cuts and opens it again', () => {

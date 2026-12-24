@@ -7,6 +7,7 @@ import type { Env } from './env.ts';
 import { settingsOf } from './env.ts';
 import { Gateway, type GatewayState, isFromPerson } from './gateway.ts';
 import { GoogleAuth } from './google-auth.ts';
+import { Quota } from './quota.ts';
 import { splitMessage } from './text.ts';
 import { Translator } from './translate.ts';
 
@@ -26,12 +27,16 @@ interface Translation extends Record<string, SqlStorageValue> {
   replies: string;
   /** Of the text that was translated, once all of it is posted; the text itself is never kept. */
   hash: string;
+  /** When the text they translate was written: 0 for the first one, else the time of the edit. */
+  version: number;
 }
 
 interface Written {
   readonly id: string;
   readonly channel_id: string;
   readonly content: string;
+  readonly edited_timestamp: string | null;
+  readonly author: { readonly id: string };
 }
 
 function log(level: 'info' | 'error', message: string, fields: Record<string, unknown> = {}): void {
@@ -56,6 +61,7 @@ export class Bot extends DurableObject<Env> {
   readonly #discord: Discord;
   readonly #translator: Translator;
   readonly #gateway: Gateway;
+  readonly #quota = new Quota();
   /** The work on each message, in order: an edit waits for the first translation. */
   readonly #work = new Map<string, Promise<void>>();
   #translating = 0;
@@ -71,6 +77,7 @@ export class Bot extends DurableObject<Env> {
         channel TEXT NOT NULL,
         replies TEXT NOT NULL,
         hash TEXT NOT NULL,
+        version INTEGER NOT NULL,
         created_at INTEGER NOT NULL
       ) WITHOUT ROWID;
       CREATE INDEX IF NOT EXISTS translations_by_age ON translations (created_at);
@@ -148,14 +155,14 @@ export class Bot extends DurableObject<Env> {
       case 'MESSAGE_CREATE': {
         const message = event.d;
         if (!isFromPerson(message, this.#guild)) return;
-        await this.#inOrder(message.id, () => this.#created(message));
+        await this.#inOrder(message.id, () => this.#sync(message));
         break;
       }
       case 'MESSAGE_UPDATE': {
         const message = event.d;
         // Discord also sends an update when it has made a link's preview.
         if (!isFromPerson(message, this.#guild) || message.edited_timestamp === null) return;
-        await this.#inOrder(message.id, () => this.#edited(message));
+        await this.#inOrder(message.id, () => this.#sync(message));
         break;
       }
       case 'MESSAGE_DELETE': {
@@ -182,20 +189,23 @@ export class Bot extends DurableObject<Env> {
   #find(message: string): Translation | undefined {
     return this.#sql
       .exec<Translation>(
-        'SELECT channel, replies, hash FROM translations WHERE message = ?',
+        'SELECT channel, replies, hash, version FROM translations WHERE message = ?',
         message,
       )
       .toArray()[0];
   }
 
-  #remember(message: Written, replies: readonly string[], hash: string): void {
+  #remember(message: Written, version: number, replies: readonly string[], hash: string): void {
     this.#sql.exec(
-      `INSERT INTO translations (message, channel, replies, hash, created_at) VALUES (?, ?, ?, ?, ?)
-       ON CONFLICT (message) DO UPDATE SET replies = excluded.replies, hash = excluded.hash`,
+      `INSERT INTO translations (message, channel, replies, hash, version, created_at)
+       VALUES (?, ?, ?, ?, ?, ?)
+       ON CONFLICT (message) DO UPDATE
+       SET replies = excluded.replies, hash = excluded.hash, version = excluded.version`,
       message.id,
       message.channel_id,
       JSON.stringify(replies),
       hash,
+      version,
       Date.now(),
     );
   }
@@ -226,31 +236,31 @@ export class Bot extends DurableObject<Env> {
     );
   }
 
-  async #created(message: Written): Promise<void> {
+  /**
+   * Makes the replies to a message the translation of its text. A resumed session can repeat a
+   * message and its edits, from any of them on: what is done already, or older, changes nothing.
+   */
+  async #sync(message: Written): Promise<void> {
     const known = this.#find(message.id);
-    // A resumed session can repeat a message. One a restart cut short is finished.
-    if (known !== undefined && known.hash !== UNFINISHED) return;
-    await this.#sync(message, known);
-  }
-
-  async #edited(message: Written): Promise<void> {
-    const known = this.#find(message.id);
-    if (known === undefined && Date.now() - createdAt(message.id) > RECENT_MS) return;
-    await this.#sync(message, known);
-  }
-
-  /** Makes the replies to a message the translation of its text. */
-  async #sync(message: Written, known: Translation | undefined): Promise<void> {
+    const version = message.edited_timestamp === null ? 0 : Date.parse(message.edited_timestamp);
+    if (known === undefined) {
+      if (version > 0 && Date.now() - createdAt(message.id) > RECENT_MS) return;
+    } else if (version < known.version) return;
     const hash = await hashOf(message.content);
     if (hash === known?.hash) return;
+    if (!this.#quota.take(message.author.id, message.content.length)) {
+      throw new Error('its author has had too much translated this hour');
+    }
     const pieces = await this.#translate(message.content);
     if (known === undefined && pieces.length === 0) return;
     const replies = known === undefined ? [] : (JSON.parse(known.replies) as string[]);
+    // Until all of it is posted, neither text counts as translated.
+    if (replies.length > 0) this.#remember(message, version, replies, UNFINISHED);
     for (const [index, piece] of pieces.entries()) {
       const reply = replies[index];
       if (reply === undefined) {
         replies.push(await this.#reply(message, piece, index));
-        if (replies.length < pieces.length) this.#remember(message, replies, UNFINISHED);
+        if (replies.length < pieces.length) this.#remember(message, version, replies, UNFINISHED);
       } else {
         // One a moderator removed stays removed.
         await this.#discord.edit(message.channel_id, reply, piece);
@@ -259,7 +269,7 @@ export class Bot extends DurableObject<Env> {
     for (const reply of replies.splice(pieces.length)) {
       await this.#discord.delete(message.channel_id, reply);
     }
-    this.#remember(message, replies, hash);
+    this.#remember(message, version, replies, hash);
     log('info', 'translated', { id: message.id, edited: known !== undefined });
   }
 

@@ -39,8 +39,10 @@ const MISCONFIGURED_WAIT_MS = 10 * 60_000;
 const IDENTIFY_EVERY_MS = 90_000;
 const LONGEST_WAIT_MS = 5 * 60_000;
 const HANDSHAKE_MS = 30_000;
-/** A session that cannot be resumed in this many tries is given up for a new one. */
+/** A session Discord does not resume when asked this many times is given up for a new one. */
 const RESUME_ATTEMPTS = 3;
+/** After this many failures in a row, a session is resumed where new ones start, not at its own URL. */
+const URL_ATTEMPTS = 3;
 /** A connection lost sooner than this did not work. */
 const SETTLED_MS = 10_000;
 
@@ -53,6 +55,8 @@ export interface GatewayState {
   /** Not before this time, after failures. */
   readonly connectAt?: number | undefined;
   readonly failures?: number | undefined;
+  /** How often Discord was asked to resume the session since that last worked. */
+  readonly resumes?: number | undefined;
 }
 
 export interface GatewayStore {
@@ -140,8 +144,12 @@ export class Gateway {
         : now - current.openedAt < HANDSHAKE_MS;
       if (alive) return;
       this.#drop(current, 'the connection went silent');
+      if (!current.ready) {
+        this.#failed('Discord did not answer in time', {});
+        return;
+      }
     }
-    if ((this.#options.store.read().failures ?? 0) >= RESUME_ATTEMPTS) this.#forgetSession();
+    if ((this.#options.store.read().resumes ?? 0) >= RESUME_ATTEMPTS) this.#forgetSession();
     const state = this.#options.store.read();
     const earliest =
       state.session === undefined && state.identifiedAt !== undefined
@@ -166,18 +174,16 @@ export class Gateway {
       stopHeartbeat: () => {},
     };
     this.#connection = connection;
+    const own = (state.failures ?? 0) < URL_ATTEMPTS ? state.session?.url : undefined;
     try {
-      const socket = await this.#options.open(
-        `${state.session?.url ?? FIRST_URL}/?v=10&encoding=json`,
-        {
-          message: (data) => {
-            if (this.#connection === connection) this.#receive(connection, data);
-          },
-          close: (code) => {
-            if (this.#connection === connection) this.#closed(connection, code);
-          },
+      const socket = await this.#options.open(`${own ?? FIRST_URL}/?v=10&encoding=json`, {
+        message: (data) => {
+          if (this.#connection === connection) this.#receive(connection, data);
         },
-      );
+        close: (code) => {
+          if (this.#connection === connection) this.#closed(connection, code);
+        },
+      });
       if (this.#connection === connection) connection.socket = socket;
       else socket.close(RESUMABLE_CLOSE, 'superseded');
     } catch (error) {
@@ -235,6 +241,7 @@ export class Gateway {
     const sequence = this.#progress.received ?? state.sequence;
     if (state.session !== undefined && sequence !== undefined) {
       this.#progress.received = sequence;
+      this.#update({ resumes: (state.resumes ?? 0) + 1 });
       const resume: GatewayResumeData = { token, session_id: state.session.id, seq: sequence };
       this.#send(connection, Op.Resume, resume);
       return;
@@ -257,6 +264,7 @@ export class Gateway {
       connection.ready = true;
       this.#update({
         failures: 0,
+        resumes: 0,
         connectAt: undefined,
         ...(event.t === 'READY' && {
           session: { id: event.d.session_id, url: event.d.resume_gateway_url },
@@ -301,7 +309,7 @@ export class Gateway {
 
   #forgetSession(): void {
     this.#progress = newProgress();
-    this.#update({ session: undefined, sequence: undefined });
+    this.#update({ session: undefined, sequence: undefined, resumes: 0 });
   }
 
   /** Lets go of a connection, leaving its session to resume. */

@@ -5,7 +5,7 @@ import type {
 
 const API = 'https://discord.com/api/v10';
 const USER_AGENT = 'DiscordBot (https://github.com/arkorlab/discord-translator, 0.1.0)';
-const ATTEMPTS = 4;
+const ATTEMPTS = 6;
 const LONGEST_WAIT_MS = 60_000;
 /** SUPPRESS_EMBEDS: the original shows its link previews. SUPPRESS_NOTIFICATIONS: it notified. */
 const QUIET = (1 << 2) | (1 << 12);
@@ -74,18 +74,17 @@ export class Discord {
     }
   }
 
+  /** Every request may be repeated: `nonce` keeps a reply from being posted twice. */
   async #request(method: string, path: string, body?: unknown): Promise<Response> {
     for (let attempt = 1; ; attempt += 1) {
-      const response = await fetch(`${API}${path}`, {
-        method,
-        headers: {
-          authorization: `Bot ${this.#token}`,
-          'user-agent': USER_AGENT,
-          ...(body !== undefined && { 'content-type': 'application/json' }),
-        },
-        ...(body !== undefined && { body: JSON.stringify(body) }),
-        signal: AbortSignal.timeout(15_000),
+      const backOff = 1000 * 2 ** (attempt - 1);
+      const response = await this.#send(method, path, body).catch((error: unknown) => {
+        if (attempt >= ATTEMPTS) throw error;
       });
+      if (response === undefined) {
+        await this.#sleep(backOff);
+        continue;
+      }
       if (response.ok) return response;
       const answer = await response
         .json<{ code?: number; retry_after?: number }>()
@@ -94,8 +93,21 @@ export class Discord {
       if (!retryable || attempt >= ATTEMPTS) {
         throw new DiscordError(response.status, answer.code, `${method} ${path}`);
       }
-      const seconds = answer.retry_after ?? Number(response.headers.get('retry-after') ?? attempt);
-      await this.#sleep(Math.min((Number.isFinite(seconds) ? seconds : 1) * 1000, LONGEST_WAIT_MS));
+      const asked = Number(answer.retry_after ?? response.headers.get('retry-after') ?? Number.NaN);
+      await this.#sleep(Math.min(asked >= 0 ? asked * 1000 : backOff, LONGEST_WAIT_MS));
     }
+  }
+
+  async #send(method: string, path: string, body: unknown): Promise<Response> {
+    return fetch(`${API}${path}`, {
+      method,
+      headers: {
+        authorization: `Bot ${this.#token}`,
+        'user-agent': USER_AGENT,
+        ...(body !== undefined && { 'content-type': 'application/json' }),
+      },
+      ...(body !== undefined && { body: JSON.stringify(body) }),
+      signal: AbortSignal.timeout(15_000),
+    });
   }
 }

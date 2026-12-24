@@ -49,7 +49,8 @@ case "$step" in
     if ! gcloud projects describe "$project" >/dev/null 2>&1; then
       parent=()
       [ -n "$organization" ] && parent=(--organization="$organization")
-      gcloud projects create "$project" --name="Discord translator" "${parent[@]}"
+      gcloud projects create "$project" --name="Discord translator" \
+        ${parent[@]+"${parent[@]}"} # an empty array is unbound to the bash of macOS
     fi
     gcloud billing projects link "$project" --billing-account="$billing_account" \
       --format='value(billingEnabled)'

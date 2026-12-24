@@ -76,6 +76,9 @@ It neither stores nor logs the text itself.
 The most a Gemini call can cost is taken from the day's budget before the call, and corrected
 afterwards. Once the budget is used up, the bot stops translating until midnight in Japan.
 
+One member can have about 60,000 characters translated in an hour, so nobody can use up the budget
+for everybody else.
+
 ## Development
 
 ```bash
