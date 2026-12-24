@@ -5,11 +5,11 @@ import { hasWords, keptPlaceholders, mask, unmask } from './text.ts';
 export const MODEL = 'gemini-helium';
 /** Thinking included. A 4,000-character message, Discord's longest, takes far less. */
 const MAX_OUTPUT_TOKENS = 8192;
+/** As fast and as cheap as MINIMAL here, and better with slang. */
+const THINKING_LEVEL = 'LOW';
 const ATTEMPTS = 3;
 const PAUSE_MS = 60_000;
 const LONGEST_PAUSE_MS = 3_600_000;
-
-export type ThinkingLevel = 'MINIMAL' | 'LOW';
 
 function instructions(keepTerms: readonly string[]): string {
   return `You translate the messages of a Discord server between English and Japanese.
@@ -66,7 +66,6 @@ export interface TranslatorOptions {
   readonly keepTerms: readonly string[];
   readonly auth: Pick<GoogleAuth, 'accessToken'>;
   readonly budget: Budget;
-  readonly thinkingLevel?: ThinkingLevel;
   readonly now?: () => number;
   readonly sleep?: (ms: number) => Promise<void>;
 }
@@ -76,7 +75,6 @@ export class Translator {
   readonly #system: string;
   readonly #auth: Pick<GoogleAuth, 'accessToken'>;
   readonly #budget: Budget;
-  readonly #thinkingLevel: ThinkingLevel;
   readonly #now: () => number;
   readonly #sleep: (ms: number) => Promise<void>;
   /** After refusals no retry got past: until when to leave Gemini alone, and for how long next time. */
@@ -88,7 +86,6 @@ export class Translator {
     this.#system = instructions(options.keepTerms);
     this.#auth = options.auth;
     this.#budget = options.budget;
-    this.#thinkingLevel = options.thinkingLevel ?? 'MINIMAL';
     this.#now = options.now ?? Date.now;
     this.#sleep = options.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
   }
@@ -130,7 +127,7 @@ export class Translator {
         maxOutputTokens: MAX_OUTPUT_TOKENS,
         responseMimeType: 'application/json',
         responseSchema: RESPONSE_SCHEMA,
-        thinkingConfig: { thinkingLevel: this.#thinkingLevel },
+        thinkingConfig: { thinkingLevel: THINKING_LEVEL },
       },
     });
     // A token is at least a byte of the request.
