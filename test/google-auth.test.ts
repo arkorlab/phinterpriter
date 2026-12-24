@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { GoogleAuth, type GoogleCredentials } from '../src/google-auth.ts';
+import { GoogleAuth } from '../src/google-auth.ts';
 
 function setup(answers: Response[]) {
   const bodies: URLSearchParams[] = [];
@@ -9,14 +9,7 @@ function setup(answers: Response[]) {
     return answers.shift() ?? Response.error();
   });
   const clock = { now: 1_800_000_000_000 };
-  let stored: GoogleCredentials = {};
-  const store = {
-    read: () => stored,
-    write: (next: GoogleCredentials) => {
-      stored = next;
-    },
-  };
-  const create = () => new GoogleAuth('//iam.googleapis.com/provider', store, () => clock.now);
+  const create = () => new GoogleAuth('//iam.googleapis.com/provider', () => clock.now);
   return { create, bodies, clock };
 }
 
@@ -36,8 +29,6 @@ describe('GoogleAuth', () => {
       'a',
       'a',
     ]);
-    // A restart goes on with the same token.
-    await expect(create().accessToken()).resolves.toBe('a');
     expect(bodies).toHaveLength(1);
     expect(bodies[0]?.get('subject_token')).toBe('oidc-1');
     expect(bodies[0]?.get('audience')).toBe('//iam.googleapis.com/provider');
@@ -55,9 +46,12 @@ describe('GoogleAuth', () => {
     ]);
     const auth = create();
 
+    expect(auth.ready).toBe(false);
     await expect(auth.accessToken()).rejects.toThrow('not issued');
 
     auth.renew('secret-token');
+
+    expect(auth.ready).toBe(true);
 
     await expect(auth.accessToken()).rejects.toThrow(/^(?!.*secret-token).*condition rejected/u);
   });

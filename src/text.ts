@@ -28,8 +28,11 @@ export function unmask(text: string, parts: readonly string[]): string {
 
 /** Whether a translation kept every placeholder, each of them once. */
 export function keptPlaceholders(text: string, parts: readonly string[]): boolean {
-  const found = [...text.matchAll(PLACEHOLDER)].map((match) => Number(match[1]));
-  return found.length === parts.length && new Set(found).size === parts.length;
+  const found = new Set([...text.matchAll(PLACEHOLDER)].map((match) => Number(match[1])));
+  return (
+    [...text.matchAll(PLACEHOLDER)].length === parts.length &&
+    parts.every((_part, index) => found.has(index))
+  );
 }
 
 /** Whether masked text holds any words: an emoji, a link or a snippet alone needs no translation. */

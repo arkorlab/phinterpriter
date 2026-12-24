@@ -6,7 +6,7 @@ import { Discord } from './discord.ts';
 import type { Env } from './env.ts';
 import { settingsOf } from './env.ts';
 import { Gateway, type GatewayState, isFromPerson } from './gateway.ts';
-import { GoogleAuth, type GoogleCredentials } from './google-auth.ts';
+import { GoogleAuth } from './google-auth.ts';
 import { splitMessage } from './text.ts';
 import { Translator } from './translate.ts';
 
@@ -17,12 +17,14 @@ const REMEMBER_MS = 30 * 24 * HOUR_MS;
 /** An edit gives a message its first translation only while the conversation is still there. */
 const RECENT_MS = 10 * 60_000;
 const PARALLEL_TRANSLATIONS = 4;
+/** Instead of a hash, while some of a long translation is still to be posted. */
+const UNFINISHED = '';
 
 interface Translation extends Record<string, SqlStorageValue> {
   channel: string;
   /** The ids of the bot's replies, as a JSON array. */
   replies: string;
-  /** Of the text that was translated; the text itself is never kept. */
+  /** Of the text that was translated, once all of it is posted; the text itself is never kept. */
   hash: string;
 }
 
@@ -76,12 +78,7 @@ export class Bot extends DurableObject<Env> {
     const { kv } = ctx.storage;
     const settings = settingsOf(env);
     this.#guild = settings.guild;
-    this.#auth = new GoogleAuth(settings.provider, {
-      read: () => kv.get<GoogleCredentials>('google') ?? {},
-      write: (credentials) => {
-        kv.put('google', credentials);
-      },
-    });
+    this.#auth = new GoogleAuth(settings.provider);
     this.#translator = new Translator({
       project: settings.project,
       keepTerms: settings.keepTerms,
@@ -142,7 +139,8 @@ export class Bot extends DurableObject<Env> {
       this.#prunedAt = Date.now();
       this.#sql.exec('DELETE FROM translations WHERE created_at < ?', Date.now() - REMEMBER_MS);
     }
-    await this.#gateway.ensure();
+    // Messages a resumed session repeats need Google at once: after a restart, wait for `wake`.
+    if (this.#auth.ready) await this.#gateway.ensure();
   }
 
   async #handle(event: GatewayDispatchPayload): Promise<void> {
@@ -229,43 +227,40 @@ export class Bot extends DurableObject<Env> {
   }
 
   async #created(message: Written): Promise<void> {
-    // A resumed session can repeat a message.
-    if (this.#find(message.id) !== undefined) return;
-    const pieces = await this.#translate(message.content);
-    if (pieces.length === 0) return;
-    const hash = await hashOf(message.content);
-    const replies: string[] = [];
-    for (const [index, piece] of pieces.entries()) {
-      replies.push(await this.#reply(message, piece, index));
-      // After each, so that a piece already posted is known even if the next one fails.
-      this.#remember(message, replies, hash);
-    }
-    log('info', 'translated', { id: message.id, ms: Date.now() - createdAt(message.id) });
+    const known = this.#find(message.id);
+    // A resumed session can repeat a message. One a restart cut short is finished.
+    if (known !== undefined && known.hash !== UNFINISHED) return;
+    await this.#sync(message, known);
   }
 
   async #edited(message: Written): Promise<void> {
     const known = this.#find(message.id);
-    if (known === undefined) {
-      if (Date.now() - createdAt(message.id) < RECENT_MS) await this.#created(message);
-      return;
-    }
+    if (known === undefined && Date.now() - createdAt(message.id) > RECENT_MS) return;
+    await this.#sync(message, known);
+  }
+
+  /** Makes the replies to a message the translation of its text. */
+  async #sync(message: Written, known: Translation | undefined): Promise<void> {
     const hash = await hashOf(message.content);
-    if (hash === known.hash) return;
+    if (hash === known?.hash) return;
     const pieces = await this.#translate(message.content);
-    const old = JSON.parse(known.replies) as string[];
-    const replies: string[] = [];
+    if (known === undefined && pieces.length === 0) return;
+    const replies = known === undefined ? [] : (JSON.parse(known.replies) as string[]);
     for (const [index, piece] of pieces.entries()) {
-      const reply = old[index];
+      const reply = replies[index];
       if (reply === undefined) {
         replies.push(await this.#reply(message, piece, index));
+        if (replies.length < pieces.length) this.#remember(message, replies, UNFINISHED);
       } else {
         // One a moderator removed stays removed.
-        await this.#discord.edit(known.channel, reply, piece);
-        replies.push(reply);
+        await this.#discord.edit(message.channel_id, reply, piece);
       }
     }
-    for (const reply of old.slice(pieces.length)) await this.#discord.delete(known.channel, reply);
+    for (const reply of replies.splice(pieces.length)) {
+      await this.#discord.delete(message.channel_id, reply);
+    }
     this.#remember(message, replies, hash);
+    log('info', 'translated', { id: message.id, edited: known !== undefined });
   }
 
   async #deleted(message: string): Promise<void> {

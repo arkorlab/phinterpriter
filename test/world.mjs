@@ -14,6 +14,8 @@ export class World extends DurableObject {
   received = [];
   nextReply = 1;
   geminiStatus = 200;
+  /** How many more replies Discord takes. */
+  repliesLeft = Infinity;
 
   async fetch(request) {
     const url = new URL(request.url);
@@ -46,6 +48,7 @@ export class World extends DurableObject {
   async steer(path, request) {
     if (path === '/emit') this.socket.send(await request.text());
     if (path === '/drop') this.socket.close(4000, 'test');
+    if (path === '/replies') this.repliesLeft = Number(await request.text());
     if (path === '/gemini') this.geminiStatus = Number(await request.text());
     return Response.json({ calls: this.calls, received: this.received });
   }
@@ -74,6 +77,9 @@ export class World extends DurableObject {
     const body = request.method === 'DELETE' ? undefined : await request.json();
     const authorized = request.headers.get('authorization') === 'Bot discord-token';
     if (!authorized) return Response.json({ code: 0 }, { status: 401 });
+    if (request.method === 'POST' && this.repliesLeft-- <= 0) {
+      return Response.json({ code: 50013 }, { status: 403 });
+    }
     this.calls.push({ method: request.method, path: url.pathname.replace('/api/v10', ''), body });
     if (request.method === 'DELETE') return new Response(null, { status: 204 });
     return Response.json({ id: `reply-${this.nextReply++}` });

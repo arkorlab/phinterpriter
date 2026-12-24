@@ -97,6 +97,18 @@ interface Connection {
   stopHeartbeat: () => void;
 }
 
+/** How far one session's events have come. An event of a session given up counts for no other. */
+interface Progress {
+  /** The last one received, for heartbeats and for resuming while this process lives. */
+  received: number | undefined;
+  /** Those whose handling has not ended. */
+  readonly handling: Set<number>;
+}
+
+function newProgress(): Progress {
+  return { received: undefined, handling: new Set() };
+}
+
 /**
  * A client of Discord's gateway: one connection, kept up by calling `ensure` regularly.
  * https://docs.discord.com/developers/events/gateway
@@ -106,9 +118,7 @@ export class Gateway {
   readonly #now: () => number;
   readonly #random: () => number;
   #connection: Connection | undefined;
-  /** The last event received, for heartbeats and for resuming while this process lives. */
-  #received: number | undefined;
-  readonly #handling = new Set<number>();
+  #progress: Progress = newProgress();
 
   constructor(options: GatewayOptions) {
     this.#options = options;
@@ -196,7 +206,7 @@ export class Gateway {
         break;
       }
       case Op.Heartbeat: {
-        this.#send(connection, Op.Heartbeat, this.#received ?? null);
+        this.#send(connection, Op.Heartbeat, this.#progress.received ?? null);
         break;
       }
       case Op.Reconnect: {
@@ -222,13 +232,14 @@ export class Gateway {
   #introduce(connection: Connection): void {
     const { token, store } = this.#options;
     const state = store.read();
-    const sequence = this.#received ?? state.sequence;
+    const sequence = this.#progress.received ?? state.sequence;
     if (state.session !== undefined && sequence !== undefined) {
-      this.#received = sequence;
+      this.#progress.received = sequence;
       const resume: GatewayResumeData = { token, session_id: state.session.id, seq: sequence };
       this.#send(connection, Op.Resume, resume);
       return;
     }
+    this.#forgetSession();
     const identify: GatewayIdentifyData = {
       token,
       intents: INTENTS,
@@ -239,8 +250,9 @@ export class Gateway {
   }
 
   #dispatch(connection: Connection, event: GatewayDispatchPayload): void {
-    this.#received = event.s;
-    this.#handling.add(event.s);
+    const progress = this.#progress;
+    progress.received = event.s;
+    progress.handling.add(event.s);
     if (event.t === 'READY' || event.t === 'RESUMED') {
       connection.ready = true;
       this.#update({
@@ -252,10 +264,10 @@ export class Gateway {
       });
       this.#options.log('info', event.t === 'READY' ? 'connected' : 'resumed');
     }
-    void this.#settle(event);
+    void this.#settle(event, progress);
   }
 
-  async #settle(event: GatewayDispatchPayload): Promise<void> {
+  async #settle(event: GatewayDispatchPayload, progress: Progress): Promise<void> {
     try {
       await this.#options.handle(event);
     } catch (error) {
@@ -264,11 +276,10 @@ export class Gateway {
         error: String(error),
       });
     }
-    this.#handling.delete(event.s);
-    // A new session counts from 1 again: an event of the one before must not move its sequence.
-    if (event.s > (this.#received ?? 0)) return;
-    const oldest = Math.min(...this.#handling);
-    this.#update({ sequence: Number.isFinite(oldest) ? oldest - 1 : this.#received });
+    progress.handling.delete(event.s);
+    if (progress !== this.#progress) return;
+    const oldest = Math.min(...progress.handling);
+    this.#update({ sequence: Number.isFinite(oldest) ? oldest - 1 : progress.received });
   }
 
   #heartbeatIn(connection: Connection, ms: number): void {
@@ -280,7 +291,7 @@ export class Gateway {
         return;
       }
       connection.acknowledged = false;
-      this.#send(connection, Op.Heartbeat, this.#received ?? null);
+      this.#send(connection, Op.Heartbeat, this.#progress.received ?? null);
       this.#heartbeatIn(connection, connection.interval);
     }, ms);
     connection.stopHeartbeat = () => {
@@ -289,8 +300,7 @@ export class Gateway {
   }
 
   #forgetSession(): void {
-    this.#received = undefined;
-    this.#handling.clear();
+    this.#progress = newProgress();
     this.#update({ session: undefined, sequence: undefined });
   }
 

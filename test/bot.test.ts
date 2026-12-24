@@ -208,6 +208,27 @@ describe('the built bot', () => {
     expect(all[5]).toMatchObject({ method: 'DELETE', path: `/channels/200/messages/${long}` });
   });
 
+  it('finishes a long translation that was cut short, when the message is repeated', async () => {
+    const before = await made200();
+    const id = newId();
+    const long = message(id, 'word '.repeat(700).trim());
+    await world('replies', '1');
+    await emit('MESSAGE_CREATE', long);
+    await callsAfter(before, 1);
+    await world('replies', 'Infinity');
+    await emit('MESSAGE_CREATE', long);
+    const calls = await callsAfter(before, 3);
+
+    expect(calls.map(({ method }) => method)).toStrictEqual(['POST', 'PATCH', 'POST']);
+    expect(calls[2]?.body?.['nonce']).toBe(`${id}-1`);
+
+    await emit('MESSAGE_CREATE', long);
+    await emit('MESSAGE_CREATE', message(newId(), 'next'));
+    const [next] = (await callsAfter(before, 4)).slice(3);
+
+    expect(next?.body?.['content']).toBe('(en) next');
+  });
+
   it('resumes after a lost connection and goes on translating', async () => {
     await world('drop');
     await vi.waitFor(

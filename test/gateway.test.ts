@@ -172,6 +172,33 @@ describe('Gateway', () => {
     expect(world.state.sequence).toBe(3);
   });
 
+  it('does not let an event of a lost session count for the new one', async () => {
+    const { world, create, last } = setup();
+    const finish: (() => void)[] = [];
+    const gateway = create();
+    const unfinished = () => new Promise<void>((resolve) => finish.push(resolve));
+    await gateway.ensure();
+    last().ready();
+    world.handle.mockImplementationOnce(unfinished);
+    last().event(2, 'MESSAGE_CREATE');
+    last().receive({ op: 9, d: false });
+    await vi.advanceTimersByTimeAsync(90_000);
+    await gateway.ensure();
+    last().ready();
+    world.handle.mockImplementationOnce(unfinished);
+    last().event(2, 'MESSAGE_CREATE');
+    await vi.advanceTimersByTimeAsync(0);
+    finish[0]?.();
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(world.state.sequence).toBe(1);
+
+    finish[1]?.();
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(world.state.sequence).toBe(2);
+  });
+
   it('goes on after an event it could not handle', async () => {
     const { world, create, last } = setup();
     await create().ensure();

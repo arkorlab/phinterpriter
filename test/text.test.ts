@@ -29,6 +29,7 @@ describe('keptPlaceholders', () => {
     ['⟦0⟧', false],
     ['⟦0⟧⟦0⟧', false],
     ['⟦0⟧⟦1⟧⟦2⟧', false],
+    ['⟦0⟧⟦7⟧', false],
   ])('of %s is %s', (text, kept) => {
     expect(keptPlaceholders(text, ['a', 'b'])).toBe(kept);
   });
