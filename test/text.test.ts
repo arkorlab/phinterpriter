@@ -99,6 +99,10 @@ describe('splitMessage', () => {
       'あ'.repeat(70),
       `${link}です`,
     ]);
+
+    const longer = `https://a.example/${'b'.repeat(77)}`;
+
+    expect(splitMessage(`See ${longer} now.`, 100)).toStrictEqual(['See', `${longer} now.`]);
   });
 
   it.each(['', 'x', '```\n', '```\nx ', 'words before\n```\n'])(

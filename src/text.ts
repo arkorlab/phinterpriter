@@ -47,6 +47,7 @@ export function needsTranslation(content: string): boolean {
 }
 
 const FENCE = '```';
+const REOPENED = `${FENCE}\n`;
 
 /** Where to end a piece of at most `limit`: after a line, a sentence or a word, if one ends late enough. */
 function cut(text: string, limit: number): number {
@@ -60,15 +61,14 @@ function cut(text: string, limit: number): number {
 }
 
 /**
- * The same place, or the start of the link, mention or snippet it would cut in two. Not one so close
- * to the start that nothing but a code block opened again would come before it: splitting would
- * never end.
+ * The same place, or the start of the link, mention or snippet it would cut in two. Not one with
+ * nothing before it but a code block opened again: splitting would never end.
  */
 function outsideParts(text: string, end: number): number {
+  const start = text.startsWith(REOPENED) ? REOPENED.length : 0;
   for (const { 0: part, index } of text.matchAll(UNTRANSLATABLE)) {
     if (index >= end) break;
-    if (index > FENCE.length + 1 && index + part.length > end && !part.startsWith(FENCE))
-      return index;
+    if (index > start && index + part.length > end && !part.startsWith(FENCE)) return index;
   }
   return end;
 }
@@ -83,7 +83,7 @@ export function splitMessage(content: string, limit = MAX_MESSAGE_LENGTH): strin
     rest = rest.slice(end);
     if (piece.split(FENCE).length % 2 === 0) {
       piece += `\n${FENCE}`;
-      rest = `${FENCE}\n${rest}`;
+      rest = REOPENED + rest;
     } else {
       rest = rest.trimStart();
     }

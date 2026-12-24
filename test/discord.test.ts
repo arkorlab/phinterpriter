@@ -20,15 +20,24 @@ afterEach(() => {
 });
 
 describe('Discord', () => {
-  it('outlasts an outage of some minutes, repeating one and the same reply', async () => {
-    const { discord, bodies, waits } = setup((attempt) => {
+  it('outlasts an outage of some minutes', async () => {
+    const { discord, waits } = setup((attempt) => {
       if (attempt < 6) throw new TypeError('connection lost');
       return attempt < 12 ? new Response('', { status: 502 }) : Response.json({ id: '9' });
     });
 
-    await expect(discord.reply('1', '2', 'やあ', '2-0')).resolves.toBe('9');
+    await expect(discord.edit('1', '9', 'やあ')).resolves.toBe(true);
     expect(waits).toStrictEqual([1, 2, 4, 8, 16, 32, 60, 60, 60, 60, 60]);
+  });
+
+  it('repeats one and the same reply, and only while Discord would know it again', async () => {
+    const { discord, bodies, waits } = setup(() => {
+      throw new TypeError('connection lost');
+    });
+
+    await expect(discord.reply('1', '2', 'やあ', '2-0')).rejects.toThrow('connection lost');
     expect(new Set(bodies).size).toBe(1);
+    expect(waits).toStrictEqual([1, 2, 4, 8, 16, 32]);
   });
 
   it('waits as long as a rate limit says', async () => {
