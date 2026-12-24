@@ -1,0 +1,9 @@
+# A release is installable a day after it is published, so a compromised one is likely to be caught
+# by somebody else first.
+minimumReleaseAge: 1440
+
+# No dependency may run install scripts.
+allowBuilds:
+  esbuild: false
+  sharp: false
+  workerd: false

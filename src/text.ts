@@ -1,0 +1,71 @@
+/** Discord refuses a longer message from a bot. */
+export const MAX_MESSAGE_LENGTH = 2000;
+
+/**
+ * What a translation must carry over untouched: code, mentions, custom emoji, timestamps and URLs.
+ * A URL ends at the first character outside ASCII, since Japanese often follows one without a space.
+ */
+const UNTRANSLATABLE =
+  /```[\s\S]*?```|`[^`\n]+`|<(?:@[!&]?|#|a?:\w+:|\/[^:>]+:)\d+>|<t:-?\d+(?::[a-zA-Z])?>|<id:\w+>|https?:\/\/[!-(*-;=?-~]+/gu;
+const PLACEHOLDER = /⟦(\d+)⟧/gu;
+const TRANSLATABLE = /[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Han}]|\p{Script=Latin}{2,}/u;
+
+export interface MaskedText {
+  readonly text: string;
+  readonly parts: readonly string[];
+}
+
+/** The text with everything untranslatable replaced by `⟦0⟧`, `⟦1⟧`, and so on. */
+export function mask(content: string): MaskedText {
+  const parts: string[] = [];
+  const text = content.replaceAll(UNTRANSLATABLE, (part) => `⟦${String(parts.push(part) - 1)}⟧`);
+  return { text, parts };
+}
+
+export function unmask(text: string, parts: readonly string[]): string {
+  return text.replaceAll(PLACEHOLDER, (placeholder, index) => parts[Number(index)] ?? placeholder);
+}
+
+/** Whether a translation kept every placeholder, each of them once. */
+export function keptPlaceholders(text: string, parts: readonly string[]): boolean {
+  const found = [...text.matchAll(PLACEHOLDER)].map((match) => Number(match[1]));
+  return found.length === parts.length && new Set(found).size === parts.length;
+}
+
+/** Whether masked text holds any words: an emoji, a link or a snippet alone needs no translation. */
+export function hasWords(masked: string): boolean {
+  return TRANSLATABLE.test(masked.replaceAll(PLACEHOLDER, ' '));
+}
+
+const FENCE = '```';
+
+/** Where to end a piece of at most `limit`: after a line, a sentence or a word, if one ends late enough. */
+function cut(text: string, limit: number): number {
+  const earliest = limit / 2;
+  for (const boundary of ['\n', '。', '. ', ' ']) {
+    const at = text.lastIndexOf(boundary, limit - boundary.length);
+    if (at >= earliest) return at + boundary.length;
+  }
+  // Never between the two halves of a surrogate pair.
+  return /[\uD800-\uDBFF]/u.test(text.charAt(limit - 1)) ? limit - 1 : limit;
+}
+
+/** The text in messages Discord accepts. A code block cut in two is closed and opened again. */
+export function splitMessage(content: string, limit = MAX_MESSAGE_LENGTH): string[] {
+  const pieces: string[] = [];
+  let rest = content.trim();
+  while (rest.length > limit) {
+    const end = cut(rest, limit - FENCE.length - 1);
+    let piece = rest.slice(0, end).trimEnd();
+    rest = rest.slice(end);
+    if (piece.split(FENCE).length % 2 === 0) {
+      piece += `\n${FENCE}`;
+      rest = `${FENCE}\n${rest}`;
+    } else {
+      rest = rest.trimStart();
+    }
+    pieces.push(piece);
+  }
+  if (rest !== '') pieces.push(rest);
+  return pieces;
+}
