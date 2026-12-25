@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest';
 
-import { hasWords, keptPlaceholders, mask, splitMessage, unmask } from '../src/text.ts';
+import {
+  hasWords,
+  keptPlaceholders,
+  mask,
+  needsTranslation,
+  splitMessage,
+  unmask,
+} from '../src/text.ts';
 
 describe('mask', () => {
   it.each([
@@ -52,6 +59,15 @@ describe('hasWords', () => {
   });
 });
 
+describe('needsTranslation', () => {
+  it.each([
+    ['see https://a.example/words', true],
+    ['https://a.example/words `code only` <@1>', false],
+  ])('of %s is %s', (content, needed) => {
+    expect(needsTranslation(content)).toBe(needed);
+  });
+});
+
 describe('splitMessage', () => {
   it('keeps a message that fits whole', () => {
     expect(splitMessage('a'.repeat(2000))).toStrictEqual(['a'.repeat(2000)]);
@@ -83,7 +99,23 @@ describe('splitMessage', () => {
       'あ'.repeat(70),
       `${link}です`,
     ]);
+
+    const longer = `https://a.example/${'b'.repeat(77)}`;
+
+    expect(splitMessage(`See ${longer} now.`, 100)).toStrictEqual(['See', `${longer} now.`]);
   });
+
+  it.each(['', 'x', '```\n', '```\nx ', 'words before\n```\n'])(
+    'ends for a link longer than a message after %j',
+    (before) => {
+      const content = `${before}https://a.example/${'b'.repeat(500)}`;
+      const pieces = splitMessage(content, 100);
+
+      expect(pieces.length).toBeLessThan(10);
+      expect(pieces.join('').replaceAll(/[`\s]/gu, '')).toBe(content.replaceAll(/[`\s]/gu, ''));
+      for (const piece of pieces) expect(piece.length).toBeLessThanOrEqual(100);
+    },
+  );
 
   it('closes a code block it cuts and opens it again', () => {
     const pieces = splitMessage(`\`\`\`\n${'x = 1\n'.repeat(60)}\`\`\``, 100);

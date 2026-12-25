@@ -5,7 +5,13 @@ import type {
 
 const API = 'https://discord.com/api/v10';
 const USER_AGENT = 'DiscordBot (https://github.com/arkorlab/discord-translator, 0.1.0)';
-const ATTEMPTS = 6;
+/**
+ * About six minutes of trying. Until then the message is not dealt with, so that a restart in the
+ * meantime repeats it too.
+ */
+const ATTEMPTS = 12;
+/** Under three minutes: Discord remembers a reply's `nonce` for a few, and would then post it twice. */
+const REPLY_ATTEMPTS = 7;
 const LONGEST_WAIT_MS = 60_000;
 /** SUPPRESS_EMBEDS: the original shows its link previews. SUPPRESS_NOTIFICATIONS: it notified. */
 const QUIET = (1 << 2) | (1 << 12);
@@ -76,13 +82,14 @@ export class Discord {
 
   /** Every request may be repeated: `nonce` keeps a reply from being posted twice. */
   async #request(method: string, path: string, body?: unknown): Promise<Response> {
+    const attempts = method === 'POST' ? REPLY_ATTEMPTS : ATTEMPTS;
     for (let attempt = 1; ; attempt += 1) {
       const backOff = 1000 * 2 ** (attempt - 1);
       const response = await this.#send(method, path, body).catch((error: unknown) => {
-        if (attempt >= ATTEMPTS) throw error;
+        if (attempt >= attempts) throw error;
       });
       if (response === undefined) {
-        await this.#sleep(backOff);
+        await this.#sleep(Math.min(backOff, LONGEST_WAIT_MS));
         continue;
       }
       if (response.ok) return response;
@@ -90,7 +97,7 @@ export class Discord {
         .json<{ code?: number; retry_after?: number }>()
         .catch((): { code?: number; retry_after?: number } => ({}));
       const retryable = response.status === 429 || response.status >= 500;
-      if (!retryable || attempt >= ATTEMPTS) {
+      if (!retryable || attempt >= attempts) {
         throw new DiscordError(response.status, answer.code, `${method} ${path}`);
       }
       const asked = Number(answer.retry_after ?? response.headers.get('retry-after') ?? Number.NaN);

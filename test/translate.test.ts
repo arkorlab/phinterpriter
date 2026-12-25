@@ -135,12 +135,15 @@ describe('Translator', () => {
     expect(calls).toHaveLength(0);
   });
 
-  it('counts a call in full when its cost is unknown', async () => {
-    const { translator, spent } = setup([gemini('en', 'やあ', null)]);
-    await translator.translate('hello');
+  it.each([null, { candidatesTokenCount: undefined }])(
+    'counts a call in full when its cost is unknown (%j)',
+    async (usage) => {
+      const { translator, spent } = setup([gemini('en', 'やあ', usage)]);
+      await translator.translate('hello');
 
-    expect(spent()).toBeGreaterThan(8192 * 7.5);
-  });
+      expect(spent()).toBeGreaterThan(8192 * 7.5);
+    },
+  );
 
   it('does not repeat a call a safety filter stopped', async () => {
     const { translator, calls } = setup([

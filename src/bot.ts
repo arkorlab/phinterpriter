@@ -8,7 +8,7 @@ import { settingsOf } from './env.ts';
 import { Gateway, type GatewayState, isFromPerson } from './gateway.ts';
 import { GoogleAuth } from './google-auth.ts';
 import { Quota } from './quota.ts';
-import { splitMessage } from './text.ts';
+import { needsTranslation, splitMessage } from './text.ts';
 import { Translator } from './translate.ts';
 
 const CHECK_EVERY_MS = 30_000;
@@ -248,10 +248,11 @@ export class Bot extends DurableObject<Env> {
     } else if (version < known.version) return;
     const hash = await hashOf(message.content);
     if (hash === known?.hash) return;
-    if (!this.#quota.take(message.author.id, message.content.length)) {
+    const { content, author } = message;
+    if (needsTranslation(content) && !this.#quota.take(author.id, content.length)) {
       throw new Error('its author has had too much translated this hour');
     }
-    const pieces = await this.#translate(message.content);
+    const pieces = await this.#translate(content);
     if (known === undefined && pieces.length === 0) return;
     const replies = known === undefined ? [] : (JSON.parse(known.replies) as string[]);
     // Until all of it is posted, neither text counts as translated.

@@ -159,10 +159,11 @@ export class Translator {
       this.#pause = PAUSE_MS;
       const answer = await response.json<GenerateContentResponse>();
       const usage = answer.usageMetadata;
-      if (usage?.promptTokenCount !== undefined) {
+      // Without both counts the cost is unknown. Thoughts are left out when there were none.
+      if (usage?.promptTokenCount !== undefined && usage.candidatesTokenCount !== undefined) {
         paid({
           input: usage.promptTokenCount,
-          output: (usage.candidatesTokenCount ?? 0) + (usage.thoughtsTokenCount ?? 0),
+          output: usage.candidatesTokenCount + (usage.thoughtsTokenCount ?? 0),
         });
       }
       return parseAnswer(answer);
