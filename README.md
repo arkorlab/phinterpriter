@@ -1,4 +1,4 @@
-# discord-translator
+# Phinterpriter
 
 A Discord bot that lets people who write English and people who write Japanese share a channel. It
 replies to every English message with a Japanese translation and to every Japanese message with an
