@@ -3,6 +3,13 @@
   "version": "0.1.0",
   "private": true,
   "description": "A Discord bot that translates between English and Japanese with Gemini, hosted on Arkor.",
+  "homepage": "https://github.com/arkorlab/phinterpriter#readme",
+  "bugs": "https://github.com/arkorlab/phinterpriter/issues",
+  "license": "MIT OR Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/arkorlab/phinterpriter.git"
+  },
   "type": "module",
   "scripts": {
     "check": "tsc --noEmit && tsc --noEmit -p test && oxlint --deny-warnings && oxfmt --check",
