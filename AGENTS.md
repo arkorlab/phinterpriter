@@ -1,4 +1,4 @@
-# discord-translator
+# Phinterpriter
 
 `pnpm check` and `pnpm test` must pass. `test/bot.test.ts` runs the built bot in workerd against
 `test/world.mjs`, which stands in for Discord, Google and Arkor.
